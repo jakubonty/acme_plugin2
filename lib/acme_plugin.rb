@@ -49,7 +49,7 @@ module AcmePlugin
     end
 
     def client
-      @client ||= Acme::Client.new(private_key: private_key, endpoint: @options[:endpoint])
+      @client ||= Acme::Client.new(private_key: private_key)
     end
 
     def private_key
@@ -96,7 +96,7 @@ module AcmePlugin
 
     def authorize(domain = common_domain_name)
       Rails.logger.info("Sending authorization request for: #{domain}...")
-      @authorization = client.authorize(domain: domain)
+      @authorization = client.authorization(url: "https://*.#{domain}")
     end
 
     def store_challenge(challenge)
