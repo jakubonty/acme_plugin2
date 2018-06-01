@@ -49,7 +49,7 @@ module AcmePlugin
     end
 
     def client
-      @client ||= Acme::Client.new(private_key: private_key)
+      @client ||= Acme::Client.new(private_key: private_key, directory: @options[:endpoint])
     end
 
     def private_key
