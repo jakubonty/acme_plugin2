@@ -31,21 +31,23 @@ module AcmePlugin
       return unless authorize_and_handle_challenge(domains)
       # We can now request a certificate
       Rails.logger.info('Creating CSR...')
-      @cert = @client.new_certificate(Acme::Client::CertificateRequest.new(names: domains))
-      save_certificate(@cert)
+      @csr = Acme::Client::CertificateRequest.new(names: domains)
+      @order.finalize(csr: @csr)
+      sleep(1) while @order.status == 'processing'
+      @cert = @order.certificate
+      save_certificate(@cert, @csr)
       Rails.logger.info('Certificate has been generated.')
     end
 
     def authorize_and_handle_challenge(domains)
       result = false
-      domains.each do |domain|
-        authorize(domain)
+      #domains.each do |domain|
+        authorize(domains)
         handle_challenge
         request_challenge_verification
         result = valid_verification_status
-        break unless result
-      end
-      result
+        #break unless result
+      #end
     end
 
     def client
@@ -83,8 +85,9 @@ module AcmePlugin
 
     def register
       Rails.logger.info('Trying to register at Let\'s Encrypt service...')
-      registration = client.register(contact: "mailto:#{@options[:email]}")
-      registration.agree_terms
+      #registration = client.register(contact: "mailto:#{@options[:email]}")
+      #registration.agree_terms
+      client.new_account(contact: "mailto:#{@options[:email]}", terms_of_service_agreed: true)
       Rails.logger.info('Registration succeed.')
     rescue => e
       Rails.logger.info("#{e.class} - #{e.message}. Already registered.")
@@ -94,33 +97,41 @@ module AcmePlugin
       @domain ||= @options[:cert_name] || @options[:domain].split(' ').first.to_s
     end
 
-    def authorize(domain = common_domain_name)
-      Rails.logger.info("Sending authorization request for: #{domain}...")
-      @authorization = client.authorization(url: "https://*.#{domain}")
+    def authorize(domains = [common_domain_name])
+      Rails.logger.info("Sending authorization request for: #{domains}...")
+      @order = client.new_order(identifiers: domains)
+      @authorization = @order.authorizations.first
+      #@authorization = client.authorization(url: "http://#{domain}")
     end
 
     def store_challenge(challenge)
       if @options[:challenge_dir_name].nil? || @options[:challenge_dir_name].empty?
-        DatabaseStore.new(challenge.file_content).store
+        DatabaseStore.new(challenge.key_authorization).store
       else
-        FileStore.new(challenge.file_content, @options[:challenge_dir_name]).store
+        FileStore.new(challenge.key_authorization, @options[:challenge_dir_name]).store
       end
       sleep(2)
     end
 
     def handle_challenge
       @challenge = @authorization.http01
+      if !@challenge
+        @challenge = @authorization.dns01
+        key = @challenge.record_content
+        puts "Key for _acme-challenge=#{key}"
+        binding.pry
+      end
       store_challenge(@challenge)
     end
 
     def request_challenge_verification
-      @challenge.request_verification
+      @challenge.request_validation
     end
 
     def wait_for_status(challenge)
       Rails.logger.info('Waiting for challenge status...')
       counter = 0
-      while challenge.verify_status == 'pending' && counter < 10
+      while challenge.status == 'pending' && counter < 10
         sleep(1)
         counter += 1
       end
@@ -128,18 +139,18 @@ module AcmePlugin
 
     def valid_verification_status
       wait_for_status(@challenge)
-      return true if @challenge.verify_status == 'valid'
+      return true if @challenge.status == 'valid'
       Rails.logger.error('Challenge verification failed! ' \
         "Error: #{@challenge.error['type']}: #{@challenge.error['detail']}")
       false
     end
 
     # Save the certificate and key
-    def save_certificate(certificate)
+    def save_certificate(certificate, csr)
       return unless certificate
       return HerokuOutput.new(common_domain_name, certificate).output unless ENV['DYNO'].nil?
       output_dir = File.join(Rails.root, @options[:output_cert_dir])
-      return FileOutput.new(common_domain_name, certificate, output_dir).output if File.directory?(output_dir)
+      return FileOutput.new(common_domain_name, certificate, csr, output_dir).output if File.directory?(output_dir)
       Rails.logger.error("Output directory: '#{output_dir}' does not exist!")
     end
   end
