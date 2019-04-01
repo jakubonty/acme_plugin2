@@ -116,12 +116,16 @@ module AcmePlugin
     def handle_challenge
       @challenge = @authorization.http01
       if !@challenge
-        @challenge = @authorization.dns01
-        key = @challenge.record_content
-        puts "Key for _acme-challenge=#{key}"
+        @order.authorizations.each do |authorization|
+          @challenge = authorization.dns01
+          key = @challenge.record_content
+          puts "Key for _acme-challenge=#{key}, @challenge.request_validation"          
+          store_challenge(@challenge)
+        end
         binding.pry
+      else
+        store_challenge(@challenge)
       end
-      store_challenge(@challenge)
     end
 
     def request_challenge_verification
